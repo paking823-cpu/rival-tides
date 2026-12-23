@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rival Tides</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="home"><p class="wait">Loading</p></div>
+<div id="game" hidden>
+  <aside id="left" aria-label="Your ship"></aside>
+  <main id="stage">
+    <div id="scene"></div>
+    <canvas id="fight" hidden></canvas>
+    <div id="hud"></div>
+    <div id="panel"></div>
+    <div id="banner" role="status"></div>
+  </main>
+  <section id="log" aria-label="Captain's log"></section>
+  <aside id="right">
+    <div id="top"></div>
+    <div id="ranks"></div>
+    <div id="talk" aria-label="News and chat"></div>
+    <form id="chat"><input id="chatText" maxlength="160" placeholder="Message everyone" autocomplete="off" aria-label="Message everyone"><button>Send</button></form>
+  </aside>
+</div>
+<div id="pointer" aria-hidden="true" hidden><svg viewBox="0 0 60 70"><path d="M24 4h12v30h12v6h-6v6h-6v6h-6v6h-6v-6h-6v-6h-6v-6h-6v-6h12z" transform="translate(3 4)"/></svg></div>
+<div id="toast" role="alert"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

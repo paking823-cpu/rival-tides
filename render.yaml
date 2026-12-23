@@ -1,0 +1,10 @@
+# Setup for hosting on Render (render.com). Render reads this file when you deploy.
+services:
+  - type: web
+    name: rival-tides
+    runtime: node
+    region: singapore
+    plan: free
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /
