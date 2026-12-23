@@ -8,7 +8,7 @@ const strip = (box, ids) => { for (const e of [box, ...box.querySelectorAll('*')
 // Every move also has a hard end, so a browser that stops drawing can never leave a scene half zoomed.
 const go = (el, frames, ms, easing = 'cubic-bezier(.45,.05,.25,1)') => { const a = el.animate(frames, { duration: ms, easing, fill: 'both' }); setTimeout(() => { if (a.playState !== 'idle' && a.playState !== 'finished') a.finish(); }, ms + 400); return a; };
 // A place on the sea chart, as a point inside the stage.
-function point(p) { const s = $('stage'), w = s.clientWidth, h = s.clientHeight, k = Math.min(w / W, h / H); return `${(w - W * k) / 2 + p.x * k}px ${(h - H * k) / 2 + p.y * k}px`; }
+function point(p) { const s = $('stage'), w = s.clientWidth, h = s.clientHeight, k = Math.min(w / W, h / H); return `${(w - W * k) / 2 + p.x * k}px ${(h - H * k) / 2 - (parseFloat(s.style.getPropertyValue('--lift')) || 0) + p.y * k}px`; }
 const kind = (key) => key.split(':')[0];
 
 // Call before drawing. Returns what to call after drawing, or nothing when the scene is the same.

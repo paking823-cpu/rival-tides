@@ -98,6 +98,32 @@ export function route(a, b, depth = 0) {
   return [{ x: a.x, y: a.y }, { x: b.x, y: b.y }];
 }
 
+// Steering by hand: the line a ship follows while a direction is held. It slides along coasts
+// and the edge of the map, and ends at the first harbour it reaches. skip: the harbour just left.
+export const DOCKING = 22;
+const LAND = [{ x: -125, y: 333, r: 162 }, { x: 1553, y: 1866, r: 1508 }, ...Object.values(PORTS)];
+export function steer(from, dx, dy, skip = null) {
+  const l = Math.hypot(dx, dy) || 1, ux = (dx / l) * 4, uy = (dy / l) * 4, pts = [{ x: from.x, y: from.y }];
+  const far = (id, x, y) => Math.hypot(dockOf(id).x - x, dockOf(id).y - y);
+  let { x, y } = from, px = 0, py = 0;
+  for (let i = 0; i < 600; i++) {
+    let nx = Math.min(W - 22, Math.max(22, x + ux)), ny = Math.min(H - 22, Math.max(22, y + uy));
+    for (const c of LAND) {
+      const d = Math.hypot(nx - c.x, ny - c.y), r = c.r + 10;
+      if (d < r) { nx = c.x + ((nx - c.x) / d) * r; ny = c.y + ((ny - c.y) / d) * r; }
+    }
+    const mx = nx - x, my = ny - y;
+    if (Math.hypot(mx, my) < 0.8) break; // up against a coast
+    if (pts.length > 1 && Math.abs(mx * py - my * px) < 1e-6) pts.pop(); // still in a straight line
+    pts.push({ x: nx, y: ny });
+    x = nx; y = ny; px = mx; py = my;
+    if (skip && far(skip, x, y) >= DOCKING) skip = null;
+    const dock = Object.keys(PORTS).find((id) => id !== skip && far(id, x, y) < DOCKING);
+    if (dock) return { pts: [...pts, dockOf(dock)], dock };
+  }
+  return { pts, dock: null };
+}
+
 // A captain's face is eight choices, written like 0-4-3-0-0-2-1-5.
 export const FACE = {
   body: ['Woman', 'Man', 'In between'], skin: 8,

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Room, cleanName } from '../src/game.js';
-import { PORTS, SHIPS, GOODS, dockOf, route, buyCost, sellGain, maxBuy, cargoUsed, isFace, CREW, FACE, PARTS, countOf } from '../public/shared.js';
+import { PORTS, SHIPS, GOODS, dockOf, route, buyCost, sellGain, maxBuy, cargoUsed, isFace, CREW, FACE, PARTS, countOf, steer } from '../public/shared.js';
 import { drawFace } from '../public/faces.js';
 
 const rng = (s = 1) => () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
@@ -61,13 +61,19 @@ test('sailing arrives, storms and pirates aside', () => {
   run(r, 40000);
   assert.equal(a.port, 'moss');
 });
-test('first captain to deliver gets the order', () => {
-  const [r, a, b] = game();
-  const c = r.contracts[0];
-  a.port = b.port = c.to; a.cargo = { [c.g]: c.n }; b.cargo = { [c.g]: c.n };
-  assert.equal(r.act(a, { a: 'deliver', id: c.id }), undefined);
-  assert.equal(a.cash, 3000 + c.pay);
-  assert.ok(r.act(b, { a: 'deliver', id: c.id }));
+test('a task must be asked for before it can be fulfilled', () => {
+  const [r, a, b] = game(); a.cargo = { salt: 50, timber: 50 };
+  assert.equal(r.view(a, r.now).my.task, null); assert.match(r.act(a, { a: 'deliver', id: 1 }), /Ask a governor/);
+  a.cargo = {}; assert.equal(r.act(a, { a: 'task' }), undefined); const c = a.task;
+  assert.notEqual(c.to, a.port); assert.match(r.act(a, { a: 'task' }), /Finish the task/); assert.match(r.act(a, { a: 'deliver', id: c.id }), /Wrong port/);
+  assert.equal(b.task, null); a.port = b.port = c.to; a.cargo = { [c.g]: c.n }; b.cargo = { [c.g]: c.n }; a.local = b.local = null; const cash = a.cash;
+  assert.match(r.act(b, { a: 'deliver', id: c.id }), /Ask a governor/, 'nobody else can fulfil it');
+  assert.equal(r.act(a, { a: 'deliver', id: c.id }), undefined); assert.equal(a.cash, cash + c.pay); assert.equal(a.task, null); assert.equal(a.orders, 1);
+  assert.equal(r.act(a, { a: 'task' }), undefined, 'the next one can be asked for at once');
+});
+test('a task can be given up or run out, and giving up means a short wait', () => {
+  const [r, a] = game(); r.act(a, { a: 'task' }); assert.equal(r.act(a, { a: 'giveup' }), undefined); assert.match(r.act(a, { a: 'task' }), /Wait/);
+  r.tick(r.now + 31000); assert.equal(r.act(a, { a: 'task' }), undefined); r.tick(a.task.ends + 1); assert.equal(a.task, null);
 });
 test('captain against captain: loser pays, bank is safe, bounty is paid', () => {
   const [r, a, b, c] = game(['Ann', 'Bo', 'Cy']);
@@ -166,4 +172,94 @@ test('every choice in the captain creator can be drawn', () => {
     const f = [body, 2, 2, 2, 0, 0, 0, 2]; f[i] = n;
     assert.doesNotMatch(drawFace(f.join('-')), /undefined|NaN/);
   } });
+});
+
+test('steering by hand: every heading from every harbour stays at sea, and pushing in docks', () => {
+  for (const id of Object.keys(PORTS)) for (const [dx, dy] of [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]]) {
+    const { pts, dock } = steer(dockOf(id), dx, dy, id);
+    for (const q of pts) {
+      assert.ok(q.x >= 21 && q.x <= 979 && q.y >= 21 && q.y <= 599, `${id} leaves the map`);
+      for (const i of Object.values(PORTS)) assert.ok(Math.hypot(q.x - i.x, q.y - i.y) > i.r + 5, `${id} runs aground`);
+    }
+    if (dock) assert.deepEqual(pts.at(-1), dockOf(dock));
+  }
+});
+test('steering by hand: cast off, turn, stop, dock, and late or bad keys', () => {
+  const r = new Room('AAAA', { minutes: 20 }, 0, () => 0.9), a = r.join('Ann'); r.start(0); a.port = 'thorn'; a.voyage = null;
+  assert.ok(r.act(a, { a: 'steer', dx: 5, dy: 0, from: 'thorn' })); assert.ok(r.act(a, { a: 'steer', dx: '1', dy: 0, from: 'thorn' })); assert.ok(r.act(a, { a: 'steer' }));
+  r.act(a, { a: 'steer', dx: 1, dy: 0, from: 'gull' }); assert.equal(a.port, 'thorn'); // a late key
+  r.act(a, { a: 'steer', dx: 0, dy: 0, from: 'thorn' }); assert.equal(a.port, 'thorn');
+  r.act(a, { a: 'steer', dx: 1, dy: 0, from: 'thorn' }); assert.equal(a.port, null);
+  const x0 = r.pos(a).x; let t = 0;
+  const run = (ms) => { for (const end = t + ms; t < end;) r.tick(t += 100); };
+  run(2000); assert.ok(Math.abs(r.pos(a).x - x0 - 90) < 6, 'sails at the usual speed');
+  r.act(a, { a: 'steer', dx: 0, dy: 0 }); const at = r.pos(a); run(3000); assert.ok(Math.hypot(r.pos(a).x - at.x, r.pos(a).y - at.y) < 0.1 && a.voyage.stop);
+  r.act(a, { a: 'steer', dx: -1, dy: 0 }); run(2500); assert.equal(a.port, 'thorn'); assert.equal(a.voyage, null);
+  r.act(a, { a: 'sail', to: 'moss' }); r.act(a, { a: 'steer', dx: 0, dy: 0 }); assert.ok(!a.voyage.free, 'letting go does not stop a clicked voyage');
+  run(1000); r.act(a, { a: 'steer', dx: 0, dy: -1 }); assert.ok(a.voyage.free); r.act(a, { a: 'sail', to: 'gull' }); assert.ok(!a.voyage.free);
+});
+test('steering by hand: pirates still find you, a battle stops the ship, and a first mate docks it', () => {
+  const r = new Room('AAAA', { minutes: 20 }, 0), a = r.join('Ann'), b = r.join('Bo'); r.start(0); a.port = 'thorn'; a.voyage = null; a.trips = 5; r.rng = () => 0.1;
+  r.act(a, { a: 'steer', dx: 1, dy: 0, from: 'thorn' });
+  for (let t = 100; t < 20000 && !a.battle; t += 100) { r.tick(t); if (t % 300 === 0) r.act(a, { a: 'steer', dx: 1, dy: t % 600 ? 1 : -1 }); }
+  assert.ok(a.battle); const at = r.pos(a);
+  r.act(a, { a: 'steer', dx: -1, dy: 0 }); assert.ok(Math.abs(r.pos(a).x - at.x) < 0.1);
+  const f = r.battles.get(a.battle); for (const u of f.units) if (u.npc) u.state = 'sunk';
+  r.endBattle(f, 0); assert.ok(a.voyage.stop && a.voyage.held == null && Math.abs(r.pos(a).x - at.x) < 0.1);
+  r.quit(a); for (let t = r.now + 100, e = t + 60000; t < e && !a.port; t += 100) { a.voyage.enc = 0; r.tick(t); } assert.ok(a.port);
+});
+
+const quiet = (r) => { r.nextEvent = 1e12; };
+test('orders: fair pay, never to a cheap harbour, and never with goods bought there', () => {
+  for (let seed = 1; seed < 40; seed++) for (const cash of [40, 700, 9000, 400000]) {
+    const [r, a] = game(['Ann'], seed); a.cash = cash; r.act(a, { a: 'task' }); const c = a.task, base = GOODS[c.g].base;
+    assert.ok(r.bias[c.to][c.g] >= 1 && c.to !== a.port && Number.isInteger(c.n) && c.n > 0 && c.n <= SHIPS[a.ship].cargo); assert.ok(c.pay <= base * c.n * 1.65 + 430); if (cash >= 700) assert.ok(base * c.n <= cash * 0.61);
+  }
+  const [r, a] = game(); const c = { id: 999, g: 'salt', n: 10, to: a.port, ends: 1e9, pay: 900 }; a.task = c; a.cargo = {}; a.store[a.port] = {};
+  assert.equal(r.act(a, { a: 'buy', g: 'salt', n: 10 }), undefined);
+  assert.match(r.act(a, { a: 'deliver', id: 999 }), /another harbour/);
+  if (PORTS[a.port].has.includes('store') || a.store[a.port]) { r.act(a, { a: 'stow', g: 'salt', n: 10 }); r.act(a, { a: 'fetch', g: 'salt', n: 10 }); }
+  assert.match(r.act(a, { a: 'deliver', id: 999 }), /another harbour/, 'a warehouse does not hide where goods came from');
+  const home = a.port; r.land(a, home, true); assert.match(r.act(a, { a: 'deliver', id: 999 }), /another harbour/, 'nor does a trip around the bay');
+  a.cargo.salt += 10; assert.equal(r.act(a, { a: 'deliver', id: 999 }), undefined); assert.equal(a.orders, 1);
+});
+test('buying the same good again makes one log line', () => {
+  const [r, a] = game(); a.cash = 1e5; for (let i = 0; i < 5; i++) r.act(a, { a: 'buy', g: 'salt', n: 1 });
+  assert.match(a.log.at(-1).text, /^Bought 5 salt/); assert.equal(a.log.filter((l) => /^Bought/.test(l.text)).length, 1);
+});
+test('boarding: only weak ships, wins cargo, failure hurts but never sinks', () => {
+  let won = 0, lost = 0;
+  for (let seed = 1; seed < 60; seed++) {
+    const [r, a] = game(['Ann'], seed); quiet(r); atSea(r, a, 500, 200); r.pirates(a); const b = r.battles.get(a.battle);
+    assert.ok(r.act(a, { a: 'board' }), 'too early'); r.now += 3000; assert.match(r.act(a, { a: 'board' }), /Too strong/);
+    const foe = r.aimOf(b, b.units[0]); foe.hull = 1; b.units[0].hull = a.hull = 10; r.now += 1;
+    const view = r.battleView(a); assert.ok(view.board >= 20 && view.board <= 90 && view.flee >= 25);
+    assert.equal(r.act(a, { a: 'board' }), undefined);
+    const e = b.ev.at(-1).t === 'sunk' ? b.ev.at(-2) : b.ev.at(-1);
+    if (e.t === 'boarded') { won++; assert.equal(foe.state, 'sunk'); assert.ok(b.loot[0].cargo[e.g] === e.n && e.n > 0); }
+    else { lost++; assert.equal(e.t, 'repelled'); assert.equal(a.hull, 1); assert.match(r.act(a, { a: 'board' }), /not ready/); }
+    r.finish(); r.view(a, r.now);
+  }
+  assert.ok(won > 10 && lost > 10);
+});
+test('leaving a running game keeps the seat, and coming back takes the helm', () => {
+  const [r, a, b] = game(); a.cash = 7777; r.quit(a); assert.ok(a.bot && a.away); assert.equal(r.byToken(a.token), a); assert.equal(r.byToken('x'), undefined);
+  r.back(a); assert.ok(!a.bot && !a.away && a.cash === 7777); assert.ok(!r.humans().some((p) => p.away)); void b;
+});
+test('awards, and the host changes the lobby', () => {
+  const [r, a, b] = game(); b.sunk = 3; a.sale = { gold: 500, g: 'salt', n: 9 }; r.finish();
+  assert.deepEqual(r.awards.map((x) => [x.title, x.id]), [['Most sunk', b.id], ['Best sale', a.id]]);
+  const q = new Room('T', { bots: 1 }, 0), h = q.join('Ann'), o = q.join('Bo');
+  assert.ok(q.act(o, { a: 'setup', bots: 3 })); q.act(h, { a: 'setup', bots: 3 }); q.act(h, { a: 'setup', level: 'hard' }); q.act(h, { a: 'setup', minutes: 40 }); q.act(h, { a: 'setup', level: 'toString' });
+  assert.equal(q.players.size, 5); assert.equal(q.level, 'hard'); assert.equal(q.len, 2400000); assert.equal(q.host, h.id);
+});
+
+test('the last month: orders pay double and the richest captain gets a bounty', () => {
+  const [r, a, b] = game(); a.cash = 90000; const at = (m) => r.t0 + (r.len * (m + 0.01)) / 12;
+  r.tick(at(10)); assert.equal(a.bounty, 0); r.act(a, { a: 'task' }); assert.ok(!a.task.double);
+  const pay = a.task.pay, worth = r.worth(a); a.task.ends = 1e12; r.tick(at(11));
+  assert.ok(a.task.double); assert.equal(a.task.pay, pay * 2); r.act(b, { a: 'task' }); assert.ok(b.task.double && b.task.pay <= (GOODS[b.task.g].base * b.task.n * 1.65 + 430) * 2);
+  assert.ok(Math.abs(a.bounty - worth * 0.1) < 200); assert.equal(b.bounty, 0);
+  const n = a.bounty; r.tick(at(11.2)); assert.equal(a.bounty, n, 'only once');
+  const q = new Room('T', { minutes: 10 }, 0), solo = q.join('Ann'); q.start(0); q.tick(q.len * 0.95); assert.equal(solo.bounty, 0);
 });

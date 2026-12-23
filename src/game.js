@@ -1,6 +1,6 @@
 // One match. The server owns every number; browsers only send requests.
 import { randomUUID } from 'node:crypto';
-import {
+import { steer, DOCKING,
   GOODS, PORTS, SHIPS, ARMS, MONTHS, MAX_AMMO, GUN_SPACE, STORE_PRICE, STORE_CAP, ROUND_PRICE, REACH,
   dockOf, isFace, CREW, cargoUsed, buyCost, sellGain, maxBuy, repairCost, tradeIn, along, lengthOf, route, DEPTH,
 } from '../public/shared.js';
@@ -18,21 +18,35 @@ const whole = (v, max = 1e12) => (Number.isSafeInteger(v) && v > 0 && v <= max ?
 const fmt = (n) => Math.round(n).toLocaleString('en-US');
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
+// Computer captains. know: true sees every price, false only what the captain has seen. spend: share of cash
+// used on one cargo. wait: how slow they are in port. luck: how badly they judge a deal (0 always picks the best).
+const LEVELS = { easy: { know: false, spend: 0.45, wait: 2, luck: 1.5 }, normal: { know: false, spend: 0.8, wait: 1.3, luck: 1 }, hard: { know: true, spend: 0.9, wait: 1, luck: 1 } };
+const LAST = 11; // December
+const WEAK = 0.5; // a ship can be boarded once its hull is this low
+
 export class Room {
   constructor(code, opts = {}, now = 0, rng = Math.random) {
+    this.level = LEVELS[opts.level] ? opts.level : 'normal';
     Object.assign(this, { code, now, rng, phase: 'lobby', host: null, dirty: true, lastSeen: now });
     this.len = ([10, 20, 40].includes(opts.minutes) ? opts.minutes : 20) * 60000;
     this.players = new Map();
-    this.chat = []; this.contracts = []; this.events = []; this.battles = new Map();
+    this.chat = []; this.events = []; this.battles = new Map();
     this.ids = 0;
-    const bots = clamp(Math.floor(Number(opts.bots)) || 0, 0, 3);
-    for (let i = 0; i < bots; i++) this.join(BOTS[i], true, BOT_FACES[i]);
+    this.addBots(opts.bots);
   }
   id() { return ++this.ids; }
   r(a, b) { return a + this.rng() * (b - a); }
   pick(list) { return list[Math.floor(this.rng() * list.length)]; }
   humans() { return [...this.players.values()].filter((p) => !p.bot); }
-  byToken(t) { return typeof t === 'string' ? this.humans().find((p) => p.token === t) : undefined; }
+  byToken(t) { return typeof t === 'string' ? [...this.players.values()].find((p) => (!p.bot || p.away) && p.token === t) : undefined; }
+  // A captain who pressed Leave takes the ship back from the first mate.
+  back(p) { if (p.away) { p.bot = p.away = false; this.say(`${p.name} is back at the helm.`); } }
+
+  addBots(n) {
+    this.bots = clamp(Math.floor(Number(n)) || 0, 0, 3);
+    for (const p of [...this.players.values()]) if (p.bot) this.players.delete(p.id);
+    for (let i = 0; i < this.bots; i++) this.join(BOTS[i], true, BOT_FACES[i]);
+  }
 
   // ---- people ----
   join(name, bot = false, face = null) {
@@ -47,12 +61,12 @@ export class Room {
       flag: [0, 1, 2, 3, 4, 5, 6, 7].find((f) => !used.has(f)),
       cash: 3000, bank: 0, debt: 0, ship: 'cutter', hull: SHIPS.cutter.hull, guns: 4, pot: 3, chain: 2,
       cargo: {}, store: {}, port: this.pick(P), voyage: null, battle: null, seen: {}, tips: [], log: [],
-      pacts: new Set(), asks: new Set(), bounty: 0, safe: 0, trips: 0, sunk: 0, think: 0,
+      pacts: new Set(), asks: new Set(), bounty: 0, safe: 0, trips: 0, sunk: 0, think: 0, away: false, again: false, orders: 0, task: null, askAt: 0, sale: null, local: null,
     };
     this.players.set(p.id, p);
     if (!bot && !this.host) this.host = p.id;
     if (this.phase === 'play') { p.safe = this.now + 60000; this.land(p, p.port, true); }
-    this.say(`${nm} joined.`);
+    if (!bot) this.say(`${nm} joined.`);
     return p;
   }
   left(p) {
@@ -61,12 +75,20 @@ export class Room {
   }
   quit(p) {
     if (this.phase === 'lobby') this.players.delete(p.id);
-    else p.bot = this.phase === 'play'; // a computer captain takes over the ship
+    else if (this.phase === 'play') p.bot = p.away = true; // a computer captain takes over the ship
     this.say(this.phase === 'play' ? `${p.name} left. A first mate has taken the helm.` : `${p.name} left.`);
     if (this.host === p.id) this.host = this.humans().find((q) => q.id !== p.id)?.id ?? null;
   }
   say(text, from = null) { this.chat.push({ id: this.id(), text, from }); this.chat = this.chat.slice(-40); this.dirty = true; }
   log(p, text) { p.log.push({ id: this.id(), m: this.month, text }); p.log = p.log.slice(-40); this.dirty = true; }
+
+  // Buying the same good again and again makes one line in the log, not ten.
+  tally(p, word, g, n, gold) {
+    const last = p.log.at(-1), key = `${word}${g}${p.port}${p.trips}`;
+    if (last?.key === key) { p.log.pop(); n += last.n; gold += last.gold; }
+    this.log(p, `${word} ${n} ${GOODS[g].name.toLowerCase()} for ${fmt(gold)}.`);
+    Object.assign(p.log.at(-1), { key, n, gold });
+  }
 
   // ---- match ----
   start(now) {
@@ -85,7 +107,6 @@ export class Room {
     this.nextDrift = this.nextDecay = now; this.nextEvent = now + 25000;
     this.ban = this.pick(P);
     for (const p of this.players.values()) { p.safe = now + 60000; this.land(p, p.port, true); }
-    this.fillContracts();
     this.say('The year begins. The richest captain on New Year’s Eve wins.');
   }
   price(port, g, exact = false) {
@@ -102,16 +123,14 @@ export class Room {
     for (const st of Object.values(p.store)) for (const [g, n] of Object.entries(st)) v += n * GOODS[g].base;
     return Math.round(v);
   }
-  fillContracts() {
-    while (this.contracts.length < 4) {
-      const wealth = Math.max(...[...this.players.values()].map((p) => this.worth(p)));
-      const top = clamp(Math.floor(Math.log10(wealth / 1000) * 2.6), 2, G.length);
-      const g = this.pick(G.slice(0, top)), n = Math.round(this.r(2, 9)) * 5;
-      this.contracts.push({
-        id: this.id(), g, n, to: this.pick(P), ends: this.now + this.r(70000, 130000),
-        pay: Math.round((GOODS[g].base * n * this.r(1.9, 2.6) + 800) / 50) * 50,
-      });
-    }
+  // A job from the governor here: take goods to another harbour. It fits the captain's ship and purse.
+  makeTask(p) {
+    const wealth = this.worth(p), top = clamp(Math.floor(Math.log10(Math.max(1000, wealth) / 1000) * 2.6), 2, p.orders ? G.length : G.length - 1); // no rum in a first task, customs may seize it
+    const g = this.pick(G.slice(0, top)), base = GOODS[g].base;
+    const most = Math.min(45, SHIPS[p.ship].cargo * 0.6, (p.cash * 0.6) / base), n = Math.max(1, Math.floor(most / 5) * 5 ? Math.floor(this.r(2, Math.max(2, most / 5) + 0.99)) * 5 : Math.floor(most)), fit = Math.max(1, Math.min(n, Math.floor(most)));
+    const others = P.filter((q) => q !== p.port && !(g === 'rum' && q === this.ban)), dear = others.filter((q) => this.bias[q][g] >= 1), to = this.pick(dear.length ? dear : others);
+    const secs = lengthOf(route(dockOf(p.port), dockOf(to))) / (SPEED * SHIPS[p.ship].speed), double = this.month === LAST;
+    return { id: this.id(), g, n: fit, to, from: p.port, ends: this.now + (75 + secs * 3) * 1000, pay: Math.round((base * fit * this.r(1.35, 1.65) + 400) / 50) * 50 * (double ? 2 : 1), double };
   }
 
   tick(now) {
@@ -123,6 +142,8 @@ export class Room {
       for (const p of this.players.values()) { p.debt = Math.ceil(p.debt * 1.06); p.bank = Math.floor(p.bank * 1.015); }
       this.ban = this.pick(P);
       this.say(`${MONTHS[month]}. ${PORTS[this.ban].name} now seizes black rum.`);
+      if (month === 10) this.say('Next month is the last. Every governor’s task will pay double.');
+      if (month === LAST) this.lastMonth();
     }
     if (now >= this.nextDecay) {
       this.nextDecay = now + 1000;
@@ -142,19 +163,33 @@ export class Room {
       this.say(e.mult > 1 ? `News: ${port} is desperate for ${good.toLowerCase()}. It pays far more than usual for a short while.`
         : `News: a glut of ${good.toLowerCase()} in ${port}. It is very cheap for a short while.`);
     }
-    this.contracts = this.contracts.filter((c) => c.ends > now);
-    this.fillContracts();
+    for (const p of this.players.values()) if (p.task && p.task.ends <= now) { p.task = null; this.log(p, 'You ran out of time for the governor’s task.'); }
     for (const p of this.players.values()) if (p.voyage && !p.battle) this.sailOn(p);
     for (const b of this.battles.values()) this.fight(b);
     for (const p of this.players.values()) if (p.bot && p.port && now >= p.think) this.botTurn(p);
     if (now >= this.end) this.finish();
   }
+  // The last month gives captains who are behind a chance: double pay for tasks, and a bounty on the richest.
+  lastMonth() {
+    for (const { task: c } of this.players.values()) if (c) { c.pay *= 2; c.double = true; c.ends = Math.max(c.ends, this.now + 60000); }
+    this.say('The last month. Every governor’s task pays double.');
+    if (this.players.size < 2) return;
+    const top = [...this.players.values()].reduce((a, q) => (this.worth(q) > this.worth(a) ? q : a)), n = Math.max(500, Math.round(this.worth(top) / 1000) * 100);
+    top.bounty += n;
+    this.say(`The crown offers ${fmt(n)} gold to any captain who sinks ${top.name}.`);
+  }
   finish() {
     for (const b of this.battles.values()) for (const u of b.units) if (u.pid) this.players.get(u.pid).battle = null;
     this.battles.clear();
-    this.phase = 'over'; this.dirty = true;
+    this.phase = 'over'; this.dirty = true; this.boss = this.host; // the host leads the next game too
     this.final = [...this.players.values()].map((p) => ({ id: p.id, worth: this.worth(p), sunk: p.sunk, trips: p.trips }))
       .sort((a, b) => b.worth - a.worth);
+    const award = (title, score, text) => { const p = [...this.players.values()].reduce((a, q) => (score(q) > score(a) ? q : a)); return score(p) ? { title, id: p.id, text: text(p) } : null; };
+    this.awards = [
+      award('Most sunk', (p) => p.sunk, (p) => `${p.sunk}`),
+      award('Best sale', (p) => p.sale?.gold || 0, (p) => `${fmt(p.sale.gold)} for ${p.sale.n} ${GOODS[p.sale.g].name.toLowerCase()}`),
+      award('Most tasks', (p) => p.orders, (p) => `${p.orders}`),
+    ].filter(Boolean);
     this.say(`${this.players.get(this.final[0].id).name} wins the year.`);
   }
 
@@ -162,12 +197,12 @@ export class Room {
   progress(v) { return v.held ?? clamp((this.now - v.start) / v.dur, 0, 1); }
   pos(p) { return p.voyage ? along(p.voyage.pts, this.progress(p.voyage)) : dockOf(p.port); }
   hold(p) { p.voyage.held ??= this.progress(p.voyage); }
-  resume(p) { const v = p.voyage; if (v?.held != null) { v.start = this.now - v.held * v.dur; delete v.held; } }
+  resume(p) { const v = p.voyage; if (v?.free) return this.helm(p, 0, 0); if (v?.held != null) { v.start = this.now - v.held * v.dur; delete v.held; } }
   setCourse(p, to) {
     const pts = route(this.pos(p), dockOf(to)), len = lengthOf(pts);
     const old = p.voyage;
     p.voyage = { to, pts, start: this.now, dur: Math.max(500, (len / (SPEED * SHIPS[p.ship].speed)) * 1000) };
-    if (old) { p.voyage.enc = old.enc && this.r(0.2, 0.8); p.voyage.storm = 0; }
+    if (old) { p.voyage.enc = (old.enc || old.risk) && this.r(0.2, 0.8); p.voyage.storm = 0; }
     else {
       p.trips++;
       p.voyage.enc = p.trips > 1 && this.rng() < 0.42 ? this.r(0.25, 0.75) : 0;
@@ -175,9 +210,36 @@ export class Room {
     }
     p.port = null;
   }
+  // Steering by hand. A direction of 0, 0 stops the ship. risk: how far until pirates turn up.
+  helm(p, dx, dy) {
+    const old = p.voyage, at = this.pos(p), left = old ? at.left : false, home = p.port;
+    let risk = 0, skip = home;
+    if (old) {
+      const len = lengthOf(old.pts), f = this.progress(old);
+      if (old.free) { risk = old.risk && Math.max(1, old.risk - len * f); skip = old.skip; } else if (old.enc) risk = Math.max(1, len * (old.enc - f));
+      if (skip && dist(at, dockOf(skip)) >= DOCKING) skip = null;
+    } else if (++p.trips > 1 && this.rng() < 0.42) risk = this.r(80, 350);
+    // The smallest nudge sideways keeps the ship facing the way it was.
+    const { pts, dock } = dx || dy ? steer(at, dx, dy, skip) : { pts: [at], dock: null };
+    const nudge = { x: at.x + (left ? -0.01 : 0.01), y: at.y }, stop = pts.length < 2, path = stop ? [{ x: at.x, y: at.y }, nudge] : pts;
+    if (!stop && !dx && left) path.forEach((q, i) => { if (i && Math.abs(q.x - path[i - 1].x) < 0.01) q.x = path[i - 1].x - 0.001; });
+    const len = lengthOf(path), end = path.at(-1);
+    p.voyage = {
+      to: dock || P.reduce((a, q) => (dist(dockOf(q), end) < dist(dockOf(a), end) ? q : a)), pts: path, start: this.now, dur: Math.max(1, (len / (SPEED * SHIPS[p.ship].speed)) * 1000),
+      free: true, stop, dock, skip, risk, enc: risk && risk < len ? risk / len : 0, storm: 0,
+    };
+    p.port = null;
+  }
   sailOn(p) {
     const v = p.voyage, f = this.progress(v);
     if (v.held != null) return;
+    if (v.free) {
+      if (p.bot) this.setCourse(p, v.to); // the first mate makes for the nearest harbour
+      else if (v.enc && f >= v.enc) { v.enc = v.risk = 0; this.pirates(p); }
+      else if (f >= 1 && v.dock) this.land(p, v.dock);
+      else if (f >= 1 && !v.stop) { this.helm(p, 0, 0); this.dirty = true; }
+      return;
+    }
     if (v.storm && f >= v.storm) {
       const to = this.pick(P.filter((q) => q !== v.to));
       this.setCourse(p, to);
@@ -186,7 +248,8 @@ export class Room {
     else if (f >= 1) this.land(p, v.to);
   }
   land(p, port, quiet = false) {
-    p.voyage = null; p.port = port; p.think = this.now + this.r(8000, 15000);
+    p.voyage = null; p.port = port; this.rest(p);
+    if (p.local?.port !== port) p.local = { port, goods: {} };
     if (!quiet) this.log(p, `Dropped anchor in ${PORTS[port].name}.`);
     if (port === this.ban && p.cargo.rum) {
       this.log(p, `Customs seized ${p.cargo.rum} crates of black rum.`);
@@ -194,6 +257,7 @@ export class Room {
     }
     this.look(p);
   }
+  rest(p) { p.think = this.now + this.r(8000, 15000) * LEVELS[this.level].wait; }
   look(p) { p.seen[p.port] = { m: this.month, prices: this.prices(p.port) }; }
 
   // ---- battles ----
@@ -261,8 +325,7 @@ export class Room {
       if (!foes.length) break;
       if (u.fleeAt && this.now >= u.fleeAt) {
         u.fleeAt = 0;
-        const fast = Math.max(...foes.map((f) => SHIPS[f.ship].speed));
-        if (this.rng() < clamp(0.6 + (SHIPS[u.ship].speed - fast), 0.25, 0.95)) { this.escape(b, u); continue; }
+        if (this.rng() < this.fleeOdds(b, u)) { this.escape(b, u); continue; }
         b.ev.push({ t: 'caught', u: u.id });
       }
       let mark = foes.find((f) => f.id === u.target);
@@ -281,6 +344,31 @@ export class Room {
     }
     const up = [0, 1].map((s) => b.units.filter((u) => u.side === s && u.state === 'up'));
     if (!up[0].length || !up[1].length) this.endBattle(b, up[0].length ? 0 : up[1].length ? 1 : -1);
+  }
+  fleeOdds(b, u) { return clamp(0.6 + SHIPS[u.ship].speed - Math.max(...this.foes(b, u).map((f) => SHIPS[f.ship].speed)), 0.25, 0.95); }
+  boardOdds(u, mark) { return clamp(0.4 + 0.5 * (u.hull / u.max - mark.hull / mark.max), 0.2, 0.9); }
+  aimOf(b, u) { const foes = this.foes(b, u); return foes.find((f) => f.id === u.target) || foes[0]; }
+  // Boarding takes a weak ship at once, with goods from a pirate's hold. Failing costs a fifth of the hull.
+  board(b, u) {
+    const mark = this.aimOf(b, u);
+    if (!mark) return 'No target.';
+    if (u.fleeAt) return 'You are running.';
+    if (mark.hull / mark.max > WEAK) return 'Too strong to board. Weaken it first.';
+    if (this.now < (u.boardAt || 0)) return 'Your crew is not ready yet.';
+    u.boardAt = this.now + 5000;
+    if (this.rng() >= this.boardOdds(u, mark)) {
+      const p = this.players.get(u.pid);
+      u.hull = p.hull = Math.max(1, u.hull - Math.round(u.max * 0.2));
+      b.ev.push({ t: 'repelled', u: u.id, v: mark.id });
+      return;
+    }
+    const e = { t: 'boarded', u: u.id, v: mark.id, name: mark.name };
+    if (mark.npc) {
+      const value = LOOT[mark.ship] * this.r(0.8, 1.4), g = this.pick(G.filter((q) => q !== 'rum' && GOODS[q].base <= value / 5)), n = Math.min(Math.round(value / GOODS[g].base), SHIPS[mark.ship].cargo / 2);
+      const pot = b.loot[u.side].cargo; pot[g] = (pot[g] || 0) + n; Object.assign(e, { g, n });
+    }
+    b.ev.push(e);
+    this.hurt(b, u, mark, mark.hull);
   }
   special(b, u, p, kind, target) {
     if (!p[kind]) return `No ${ARMS[kind].name.toLowerCase()}s left.`;
@@ -338,6 +426,13 @@ export class Room {
       if (this.phase === 'lobby') this.start(this.now);
       return;
     }
+    if (m.a === 'setup') {
+      if (this.phase !== 'lobby' || this.host !== p.id) return 'Only the host can change that.';
+      if ([10, 20, 40].includes(m.minutes)) this.len = m.minutes * 60000;
+      if (typeof m.level === 'string' && Object.hasOwn(LEVELS, m.level)) this.level = m.level;
+      if ([0, 1, 2, 3].includes(m.bots)) { this.addBots(0); this.addBots(Math.min(m.bots, MAX_PLAYERS - this.players.size)); }
+      return;
+    }
     if (this.phase !== 'play') return 'The game is not running.';
     const fn = Object.hasOwn(ACTIONS, m.a) && ACTIONS[m.a];
     if (!fn) return 'Unknown order.';
@@ -352,10 +447,12 @@ export class Room {
 
   // ---- computer captains ----
   botTurn(p) {
-    p.think = this.now + this.r(8000, 15000);
+    this.rest(p); const lv = LEVELS[this.level];
     const here = p.port, has = PORTS[here].has, act = (m) => this.act(p, m);
-    for (const c of this.contracts) if (c.to === here && (p.cargo[c.g] || 0) >= c.n) { act({ a: 'deliver', id: c.id }); break; }
-    for (const g of Object.keys(p.cargo)) act({ a: 'sell', g, n: p.cargo[g] });
+    if (p.task) act({ a: 'deliver', id: p.task.id });
+    if (!p.task && this.rng() < 0.3) act({ a: 'task' });
+    const job = p.task;
+    for (const g of Object.keys(p.cargo)) act({ a: 'sell', g, n: p.cargo[g] - (job?.g === g ? Math.min(job.n, p.cargo[g]) : 0) });
     if (has.includes('yard')) {
       const cost = repairCost(p);
       if (cost && p.cash > cost * 2) act({ a: 'repair' });
@@ -365,32 +462,35 @@ export class Room {
       if (want > 0 && p.cash > want * ARMS.gun.price * 4) act({ a: 'arm', k: 'gun', n: want });
       if (p.pot < 3 && p.cash > 10000) act({ a: 'arm', k: 'pot', n: 3 });
     }
+    // A captain with a task fetches the goods and takes them where they are wanted.
+    if (job && job.to !== here) { const need = job.n - (p.cargo[job.g] || 0); if (need > 0) act({ a: 'buy', g: job.g, n: need }); }
+    const ready = job && job.to !== here && (p.cargo[job.g] || 0) >= job.n;
     let best = null;
     const room = SHIPS[p.ship].cargo - cargoUsed(p);
-    for (const to of P) if (to !== here) {
+    for (const to of ready ? [job.to] : P) if (to !== here) {
       const time = 6 + dist(dockOf(here), dockOf(to)) / (SPEED * SHIPS[p.ship].speed);
       for (const g of G) {
         if (g === 'rum' && to === this.ban) continue;
-        const price = this.price(here, g), n = maxBuy(price, p.cash * 0.9, room);
+        const price = this.price(here, g), n = maxBuy(price, p.cash * lv.spend, room), there = lv.know ? this.price(to, g, true) : p.seen[to]?.prices[g] ?? GOODS[g].base;
         if (!n) continue;
-        const gain = (sellGain(this.price(to, g, true), n) - buyCost(price, n)) * this.r(0.1, 1.2) / time;
+        const gain = (sellGain(there, n) - buyCost(price, n)) * this.r(0.1, 1.2) ** lv.luck / time;
         if (!best || gain > best.gain) best = { to, g, n, gain };
       }
     }
     if (best?.gain > 0) act({ a: 'buy', g: best.g, n: best.n });
-    act({ a: 'sail', to: best?.to || this.pick(P.filter((q) => q !== here)) });
+    act({ a: 'sail', to: best?.to || (ready && job.to) || this.pick(P.filter((q) => q !== here)) });
   }
 
   // ---- what each player is allowed to see ----
   view(p, now) {
     const out = {
       k: 'state', now, code: this.code, phase: this.phase, host: this.host, minutes: this.len / 60000,
-      chat: this.chat, me: p.id, final: this.final,
+      chat: this.chat, me: p.id, final: this.final, awards: this.awards, again: [...this.players.values()].filter((q) => q.again).map((q) => q.name), level: this.level, bots: this.bots,
       players: [...this.players.values()].map((q) => {
         const v = q.voyage;
         return {
           id: q.id, name: q.name, flag: q.flag, face: q.face, bot: q.bot, on: q.bot || !!q.conn, ship: q.ship, port: q.port,
-          v: v && { to: v.to, pts: v.pts, start: v.start, dur: v.dur, held: v.held }, fighting: !!q.battle, safe: q.safe,
+          v: v && { to: v.to, pts: v.pts, start: v.start, dur: v.dur, held: v.held, free: v.free, stop: v.stop, dock: v.dock }, fighting: !!q.battle, safe: q.safe,
           bounty: q.bounty, sunk: q.sunk, worth: this.phase === 'lobby' ? 0 : this.worth(q),
           pact: p.pacts.has(q.id), asked: p.asks.has(q.id), asking: q.asks.has(p.id),
         };
@@ -399,8 +499,8 @@ export class Room {
     if (this.phase === 'lobby') return out;
     const { cash, bank, debt, ship, hull, guns, pot, chain, cargo, store, port, seen, tips, log } = p;
     Object.assign(out, {
-      t0: this.t0, end: this.end, month: this.month, ban: this.ban, contracts: this.contracts, events: this.events,
-      my: { cash, bank, debt, ship, hull, guns, pot, chain, cargo, store, port, seen, tips, log, credit: this.credit(p) },
+      t0: this.t0, end: this.end, month: this.month, ban: this.ban, events: this.events,
+      my: { cash, bank, debt, ship, hull, guns, pot, chain, cargo, store, port, seen, tips, log, credit: this.credit(p), orders: p.orders, task: p.task, askAt: p.askAt, local: p.local?.port === port ? p.local.goods : {} },
       market: port ? this.prices(port) : null,
       battles: [...this.battles.values()].map((b) => ({ id: b.id, pos: b.pos, pvp: b.pvp, units: b.units.filter((u) => u.state === 'up').map((u) => ({ name: u.name, side: u.side, pid: u.pid })) })),
     });
@@ -410,8 +510,9 @@ export class Room {
   battleView(p) {
     const b = p.battle && this.battles.get(p.battle);
     if (!b) return null;
-    const mine = b.units.find((u) => u.pid === p.id && u.state === 'up');
+    const mine = b.units.find((u) => u.pid === p.id && u.state === 'up'), aim = this.aimOf(b, mine), odds = (n) => Math.round(n * 20) * 5;
     return {
+      flee: aim ? odds(this.fleeOdds(b, mine)) : 0, board: aim && aim.hull / aim.max <= WEAK ? odds(this.boardOdds(mine, aim)) : 0, crew: this.now >= (mine.boardAt || 0),
       k: 'battle', id: b.id, now: this.now, begun: b.begun, pvp: b.pvp, side: mine.side, me: mine.id, target: mine.target, fleeing: !!mine.fleeAt, pot: p.pot, chain: p.chain, guns: p.guns, ready: this.now >= mine.special,
       units: b.units.map(({ id, side, name, flag, ship, hull, max, state, slow }) => ({ id, side, name, flag, ship, hull, max, state, slow: slow > this.now })), ev: b.ev,
     };
@@ -433,23 +534,38 @@ const ACTIONS = {
     const cost = buyCost(r.price(p.port, g), n);
     if (cost > p.cash) return 'Not enough gold.';
     p.cash -= cost; add(p.cargo, g, n); r.press[p.port][g] += DEPTH * n;
-    r.log(p, `Bought ${n} ${GOODS[g].name.toLowerCase()} for ${fmt(cost)}.`);
+    if (p.local?.port !== p.port) p.local = { port: p.port, goods: {} };
+    add(p.local.goods, g, n);
+    r.tally(p, 'Bought', g, n, cost);
   }],
   sell: ['port', (r, p, { g, n }) => {
     if (!isGood(g) || !whole(n, 10000) || (p.cargo[g] || 0) < n) return 'You do not have that many.';
     const gain = sellGain(r.price(p.port, g), n);
     p.cash += gain; add(p.cargo, g, -n); r.press[p.port][g] -= DEPTH * n;
-    r.log(p, `Sold ${n} ${GOODS[g].name.toLowerCase()} for ${fmt(gain)}.`);
+    if (p.local?.port === p.port && p.local.goods[g]) add(p.local.goods, g, -Math.min(n, p.local.goods[g]));
+    if (gain > (p.sale?.gold || 0)) p.sale = { gold: gain, g, n };
+    r.tally(p, 'Sold', g, n, gain);
+  }],
+  // Ask first, then fulfil: a captain has one task at a time, and nobody else can take it.
+  task: ['port', (r, p) => {
+    if (p.task) return 'Finish the task you have first, or give it up.';
+    if (p.askAt > r.now) return 'You gave up a task. Wait a little before you ask again.';
+    const c = (p.task = r.makeTask(p));
+    r.log(p, `The governor asks you to take ${c.n} ${GOODS[c.g].name.toLowerCase()} to ${PORTS[c.to].name} for ${fmt(c.pay)}.`);
+  }],
+  giveup: ['any', (r, p) => {
+    if (!p.task) return 'You have no task.';
+    p.task = null; p.askAt = r.now + 30000; r.log(p, 'You gave up the governor’s task.');
   }],
   deliver: ['port', (r, p, { id }) => {
-    const c = r.contracts.find((q) => q.id === id);
-    if (!c) return 'Someone got there first.';
+    const c = p.task;
+    if (!c || c.id !== id) return 'Ask a governor for a task first.';
     if (c.to !== p.port) return 'Wrong port.';
     if ((p.cargo[c.g] || 0) < c.n) return 'Not enough crates.';
-    add(p.cargo, c.g, -c.n); p.cash += c.pay;
-    r.contracts = r.contracts.filter((q) => q !== c);
-    r.log(p, `Delivered the governor’s order for ${fmt(c.pay)}.`);
-    r.say(`${p.name} filled the order at ${PORTS[c.to].name}.`);
+    if ((p.cargo[c.g] || 0) - (p.local?.port === p.port && p.local.goods[c.g] || 0) < c.n) return 'The governor wants goods from another harbour, not from this market.';
+    add(p.cargo, c.g, -c.n); p.cash += c.pay; p.orders++; p.task = null;
+    r.log(p, `Finished the governor’s task for ${fmt(c.pay)}.`);
+    r.say(`${p.name} finished a governor’s task at ${PORTS[c.to].name}.`);
   }],
   round: ['port', (r, p) => {
     if (p.cash < ROUND_PRICE) return 'Not enough gold.';
@@ -540,7 +656,14 @@ const ACTIONS = {
     if (typeof to !== 'string' || !Object.hasOwn(PORTS, to) || to === p.port) return 'Pick another port.';
     r.setCourse(p, to);
   }],
-  hold: ['sea', (r, p) => { p.voyage.held == null ? r.hold(p) : r.resume(p); }],
+  // from: the harbour the captain was in when the key went down, so a late key cannot cast off again.
+  steer: ['any', (r, p, { dx, dy, from }) => {
+    const way = (n) => n === 0 || n === 1 || n === -1;
+    if (!way(dx) || !way(dy)) return 'Bad course.';
+    if (p.battle || (p.port && ((!dx && !dy) || from !== p.port)) || (!dx && !dy && !p.voyage.free)) return;
+    r.helm(p, dx, dy);
+  }],
+  hold: ['sea', (r, p) => { if (p.voyage.free) return r.helm(p, 0, 0); p.voyage.held == null ? r.hold(p) : r.resume(p); }],
   attack: ['sea', (r, p, m) => {
     const q = other(r, p, m);
     if (!q?.voyage || q.battle) return 'They cannot be attacked now.';
@@ -571,6 +694,11 @@ const ACTIONS = {
     const [b, u] = myUnit(r, p);
     if (r.now - b.begun < 2500) return 'Not in range yet.';
     return r.special(b, u, p, k);
+  }],
+  board: ['fight', (r, p) => {
+    const [b, u] = myUnit(r, p);
+    if (r.now - b.begun < 2500) return 'Not in range yet.';
+    return r.board(b, u);
   }],
   flee: ['fight', (r, p) => { const [, u] = myUnit(r, p); u.fleeAt ||= r.now + 2500; }],
   pact: ['any', (r, p, m) => {

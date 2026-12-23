@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Rival Tides</title>
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
@@ -10,15 +10,21 @@
 <body>
 <div id="home"><p class="wait">Loading</p></div>
 <div id="game" hidden>
+  <div id="strip" aria-label="Your state"></div>
   <aside id="left" aria-label="Your ship"></aside>
   <main id="stage">
     <div id="scene"></div>
     <canvas id="fight" hidden></canvas>
     <div id="hud"></div>
+    <div id="stick" role="img" aria-label="Steering stick. Drag it to sail." hidden><svg viewBox="0 0 44 44" shape-rendering="crispEdges" aria-hidden="true">
+      <path fill="#3a1a12" d="M13 0h18v2h5v3h3v3h3v5h2v18h-2v5h-3v3h-3v3h-5v2H13v-2H8v-3H5v-3H2v-5H0V13h2V8h3V5h3V2h5z"/><path fill="#c9803f" d="M13 2h18v3h5v3h3v5h3v18h-3v5h-3v3h-5v3H13v-3H8v-3H5v-5H2V13h3V8h3V5h5z"/><path fill="#8f4a22" d="M14 7h16v3h4v4h3v16h-3v4h-4v3H14v-3h-4v-4H7V14h3v-4h4z"/>
+      <path fill="#ffe7ab" d="M21 3h2v1h1v1h1v1h-6V5h1V4h1zM21 41h2v-1h1v-1h1v-1h-6v1h1v1h1zM3 21v2h1v1h1v1h1v-6H5v1H4v1zM41 21v2h-1v1h-1v1h-1v-6h1v1h1v1z"/></svg>
+      <svg id="knob" viewBox="0 0 20 20" shape-rendering="crispEdges" aria-hidden="true"><path fill="#3a1a12" d="M6 0h8v1h3v2h2v3h1v8h-1v3h-2v2h-3v1H6v-1H3v-2H1v-3H0V6h1V3h2V1h3z"/><path fill="#f5ad3e" d="M6 1h8v2h3v3h2v8h-2v3h-3v2H6v-2H3v-3H1V6h2V3h3z"/><path fill="#ffd98a" d="M6 3h7v2H7v1H5v5H3V6h1V5h2z"/></svg></div>
     <div id="panel"></div>
     <div id="banner" role="status"></div>
   </main>
   <section id="log" aria-label="Captain's log"></section>
+  <nav id="tabs" aria-label="Menu"></nav>
   <aside id="right">
     <div id="top"></div>
     <div id="ranks"></div>

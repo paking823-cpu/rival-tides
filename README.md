@@ -4,6 +4,8 @@ A sea trading game for 1 to 8 players, in the browser. Buy goods where they are 
 
 It follows the style of classic sea trading games such as Tradewinds 2. The name, ports, characters, art, sounds and code are its own.
 
+All sound and music is made in the browser by `public/sound.js`, with no audio files. The **Sound** button goes round three settings: everything, no music, and muted.
+
 ![Port Cinder at sunset, under its volcano](screenshots/volcano.png)
 
 | | |
@@ -17,7 +19,7 @@ It follows the style of classic sea trading games such as Tradewinds 2. The name
 
 It plays on phones too:
 
-<img src="screenshots/phone.png" width="260" alt="The game on a phone">
+<img src="screenshots/phone.png" width="260" alt="Sailing with the thumb stick on a phone">
 
 ## Start it
 
@@ -46,10 +48,10 @@ The address changes every time step 2 runs. Friends can play while both commands
 
 ## How to play
 
-The game guides you through your first trip and points at each thing to click. Press **Guide** on the left to see it again.
+The game guides you through your first trip, your first governor's task and your first battle, and points at each thing to click. Press **Guide** on the left to see it again.
 
 1. Click the **Market** and buy something marked *cheap here*.
-2. Click **Set sail**, pick a harbour, and press **Sail here**.
+2. Click **Set sail**, pick a harbour, and press **Sail here**. Or steer the ship yourself with WASD, the arrow keys or the thumb stick on a phone, and sail into a red square to dock.
 3. Sell where the good is *expensive*. **Prices** remembers what you saw at each harbour.
 4. Buy bigger ships and more cannons at a **Shipyard**.
 
@@ -57,15 +59,21 @@ The game guides you through your first trip and points at each thing to click. P
 |---|---|
 | Market | Prices are shared. Heavy buying raises them for everyone, heavy selling lowers them. |
 | Tavern | Buy a round to hear a true tip about prices. |
-| Governor | Orders that anyone can fill. The first captain to deliver is paid. |
+| Governor | Ask for a task, then take the goods to the island the governor names. You have one task at a time, and it is yours alone. |
 | Shipyard | Repairs, cannons, fire pots, chain shot and ships. |
 | Bank | Gold here cannot be plundered. |
 | Moneylender | Loans. Debt grows 6% each month. |
 | Warehouse | Stores 300 crates in that harbour. |
 
-**Battles.** Your cannons fire by themselves. Click a ship to aim at it. Fire pots burn every enemy, chain shot hurts and slows one. Press **Flee** to run.
+**Battles.** Your cannons fire by themselves. Click a ship to aim at it. Fire pots burn every enemy, chain shot hurts and slows one. Once a ship is half sunk, **Board** can take it at once, with goods from its hold, but a failed try damages your ship. Press **Flee** to run. The button shows your chance.
 
 **Other captains.** Click a name or a ship. At sea and close by, you can attack. You can also make a pact, put a bounty on someone, give gold in port, or click a battle nearby to join it. If you are sunk you lose a quarter of your cash and half your cargo, but never your ship or your bank account.
+
+**Leaving and playing again.** If you press **Leave**, a first mate sails your ship. Open the same game in the same browser to take it back. When the year ends, **Play again together** opens a new game for the same friends. The host can change the length and the computer captains there.
+
+**The last month.** In December every governor's task pays double, and the crown puts a bounty on the richest captain. Sink them to collect it.
+
+**On a phone** the whole game fits one screen. The bar at the top shows your cash, hull, cargo, place and time. The buttons at the bottom open everything else.
 
 **Black rum** pays the most, but one harbour each month seizes it.
 

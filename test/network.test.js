@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { connect } from 'node:net';
 
 const PORT = 18822, URL_ = `http://localhost:${PORT}`;
-const child = spawn(process.execPath, ['server.js'], { cwd: new URL('..', import.meta.url), env: { ...process.env, PORT } });
+const child = spawn(process.execPath, ['server.js'], { cwd: new URL('..', import.meta.url), env: { ...process.env, PORT, YEAR_MS: '4000' } });
 await new Promise((ok, no) => { child.stdout.once('data', ok); child.once('exit', () => no(new Error('server did not start'))); });
 test.after(() => child.kill());
 
@@ -57,4 +57,26 @@ test('junk data and foreign pages do not harm the server', async () => {
   for (const path of ['/../server.js', '/%2e%2e/server.js', '/server.js']) assert.equal((await fetch(URL_ + path)).status, 404);
   assert.equal((await fetch(URL_ + '/')).status, 200);
   p.ws.close();
+});
+
+test('leave and come back, then an old link after the game ends', async () => {
+  const [a, b] = [new Player(), new Player()]; await Promise.all([a.open(), b.open()]);
+  a.send({ a: 'create', name: 'Ann', minutes: 10, bots: 2, level: 'easy' }); const { code } = await a.until((g) => g.seat, 'seat');
+  b.send({ a: 'join', code, name: 'Bo' }); const seat = await b.until((g) => g.seat, 'seat'); await a.until((g) => g.state?.players.length === 4, 'four'); assert.equal(a.got.state.level, 'easy');
+  a.send({ a: 'start' }); await b.until((g) => g.state?.phase === 'play', 'start');
+  a.send({ a: 'again' }); await a.until((g) => g.err, 'no rematch while running');
+  b.send({ a: 'quit' }); assert.equal((await b.until((g) => g.gone, 'gone')).back, true); b.got.state = null;
+  b.send({ a: 'rejoin', code, token: seat.token }); await b.until((g) => g.state?.me === seat.id && !g.state.players.find((p) => p.id === seat.id).bot, 'same captain');
+  a.ws.close(); b.ws.close();
+});
+
+test('play again: the same crew, settings and host meet in a new game', async () => {
+  const [a, b, c] = [new Player(), new Player(), new Player()]; await Promise.all([a.open(), b.open(), c.open()]);
+  a.send({ a: 'create', name: 'Ann', minutes: 10, bots: 1, level: 'hard' }); const { code } = await a.until((g) => g.seat, 'seat');
+  b.send({ a: 'join', code, name: 'Bo' }); await b.until((g) => g.seat, 'seat'); a.send({ a: 'start' }); await b.until((g) => g.state?.phase === 'over', 'the short test year ends');
+  b.got.seat = null; b.send({ a: 'again' }); const next = (await b.until((g) => g.seat, 'Bo moves')).code; assert.notEqual(next, code);
+  await a.until((g) => g.state.again.includes('Bo'), 'Ann hears'); a.got.seat = null; a.send({ a: 'again' }); assert.equal((await a.until((g) => g.seat, 'Ann moves')).code, next);
+  await b.until((g) => g.state.players.length === 3 && g.state.host === a.got.seat.id, 'Ann is host again'); assert.equal(b.got.state.level, 'hard'); assert.equal(b.got.state.phase, 'lobby');
+  c.send({ a: 'join', code, name: 'Cy' }); assert.equal((await c.until((g) => g.seat, 'old link works')).code, next);
+  for (const p of [a, b, c]) p.ws.close();
 });

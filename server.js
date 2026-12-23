@@ -51,6 +51,8 @@ function leave(conn) {
   if (s.p.conn === conn) { s.p.conn = null; s.room.left(s.p); }
 }
 
+const latest = (room) => { while (room.next && rooms.get(room.next.code) === room.next) room = room.next; return room; };
+
 const budget = new WeakMap();
 function onMessage(conn, m) {
   const now = Date.now(), b = budget.get(conn) || { t: now, n: 40 };
@@ -61,15 +63,18 @@ function onMessage(conn, m) {
   const no = (text) => conn.send({ k: 'err', m: text });
   if (m.a === 'create') {
     if (rooms.size >= MAX_ROOMS) return no('The server is full. Try again later.');
-    const room = new Room(newCode(), { minutes: m.minutes, bots: m.bots }, now);
+    const room = new Room(newCode(), { minutes: m.minutes, bots: m.bots, level: m.level }, now);
+    if (process.env.YEAR_MS) room.len = Number(process.env.YEAR_MS); // only the tests set this
     rooms.set(room.code, room);
     return sit(conn, room, room.join(cleanName(m.name), false, m.face));
   }
   if (m.a === 'join' || m.a === 'rejoin') {
-    const room = rooms.get(String(m.code || '').toUpperCase());
+    let room = rooms.get(String(m.code || '').toUpperCase());
+    if (room && m.a === 'join') room = latest(room); // an old invite link leads to the new game
     if (!room) return conn.send({ k: 'gone', m: 'No game has that code.' });
     if (m.a === 'rejoin') {
       const p = room.byToken(m.token);
+      if (p) room.back(p);
       return p ? sit(conn, room, p) : conn.send({ k: 'gone', m: 'That seat is no longer there.' });
     }
     const p = room.join(cleanName(m.name), false, m.face);
@@ -77,7 +82,23 @@ function onMessage(conn, m) {
   }
   const s = seats.get(conn);
   if (!s) return;
-  if (m.a === 'quit') { s.room.quit(s.p); leave(conn); return conn.send({ k: 'gone', m: '' }); }
+  if (m.a === 'quit') { const back = s.room.phase === 'play'; s.room.quit(s.p); leave(conn); return conn.send({ k: 'gone', m: '', back }); }
+  if (m.a === 'again') { // the same crew meets in a new game with the same settings
+    if (s.room.phase !== 'over') return no('This game is still running.');
+    let room = latest(s.room);
+    if (room.phase === 'over') {
+      if (rooms.size >= MAX_ROOMS) return no('The server is full. Try again later.');
+      const old = room;
+      room = old.next = new Room(newCode(), { minutes: old.len / 60000, bots: old.bots, level: old.level }, now);
+      rooms.set(room.code, room);
+    }
+    const p = room.join(s.p.name, false, s.p.face);
+    if (!p) return no('That game is full.');
+    const wasHost = s.room.boss === s.p.id;
+    if (wasHost && room.phase === 'lobby') room.host = p.id;
+    s.p.again = true; s.room.dirty = true;
+    return sit(conn, room, p);
+  }
   const err = s.room.act(s.p, m, now);
   if (err) no(err);
   else s.room.dirty = true;

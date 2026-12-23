@@ -25,7 +25,7 @@ export class Fight {
   events(list) {
     const t = performance.now();
     for (const e of list) {
-      if (e.t === 'sunk') { const u = this.b?.units.find((q) => q.id === e.u); if (u) u.state = 'sunk'; this.sinking.set(e.u, t); play('fire'); }
+      if (e.t === 'sunk') { const u = this.b?.units.find((q) => q.id === e.u); if (u) u.state = 'sunk'; this.sinking.set(e.u, t); play('sink'); }
       else if (e.t === 'shot') { this.fx.push({ ...e, at: t + Math.random() * 120, len: 520, seed: Math.random() }); play('gun'); }
       else if (e.t === 'pot' || e.t === 'chain') { this.fx.push({ ...e, at: t, len: 600, seed: 0.5 }); play('gun'); }
     }
@@ -133,7 +133,7 @@ const b = Math.round(14 * m); this.box(INK, s.x - b - 1, s.y + 7, b * 2 + 2, 5);
       if (e.t === 'chain') { this.box('#8b93a3', x + 3, y, 4, 1); this.dot(INK, x + 9, y, 2); }
       return;
     }
-    if (!e.done) { e.done = true; if (!miss) play(big ? 'fire' : 'hit'); }
+    if (!e.done) { e.done = true; play(miss ? 'splash' : big ? 'fire' : 'hit'); }
     const q = (t - e.at - e.len) / 1100;
     if (q >= 1) return;
     if (miss) { if (q < 0.5) { const r = 1 + Math.floor(q * 8); this.box('#fff', x1 - r, y1, 2, 1); this.box('#fff', x1 + r, y1, 2, 1); this.box('#e9fffb', x1, y1 - 4 + q * 8, 1, 4 - q * 8); } }
