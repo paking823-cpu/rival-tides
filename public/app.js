@@ -109,7 +109,7 @@ function movePointer() {
   box.hidden = !r || !r.width || t.disabled || $('banner').classList.contains('show') || (side && !side.contains(t) && !$('tabs').contains(t));
   if (box.hidden) return;
   // In a table an arrow would cover the button above, so the button gets a frame instead.
-  const table = !!t.closest('td'), ring = table || (touch.matches && t.matches('.sign3')), clip = table && t.closest('.sheet').getBoundingClientRect(), out = table && (r.bottom > clip.bottom || r.top < clip.top);
+  const table = !!t.closest('td'), ring = table || (touch.matches && t.matches('.sign3,#tabs button')), clip = table && t.closest('.sheet').getBoundingClientRect(), out = table && (r.bottom > clip.bottom || r.top < clip.top);
   box.classList.toggle('frame', ring);
   if (table && shown !== tip.point) { shown = tip.point; if (out) t.scrollIntoView({ block: 'nearest' }); } else if (!table) shown = null; // once, so the list stays free to scroll
   if (out) { box.hidden = true; return; }
@@ -243,12 +243,15 @@ function renderStage() {
   renderPanel(chart);
   if (!pressing) windowChanged($('panel').innerHTML ? [S.phase === 'over', ui.who, ui.clash, ui.open, ui.sel].join() : '', old);
 }
+// The task stays in sight in the harbour and on the map.
+const duty = () => { const c = S.my.task, got = Math.min(c.n, S.my.cargo[c.g] || 0), s = Math.max(0, Math.round((c.ends - Date.now() - skew) / 1000)); return `<div class="hint duty"><b>Task:</b> ${c.n} ${GOODS[c.g].name.toLowerCase()} to ${PORTS[c.to].name}. ${got < c.n ? `You have ${got}.` : 'All on board.'} <b class="${s < 20 ? 'up' : ''}">${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}</b></div>`; };
 function renderHud(chart) {
   const m = S.my, v = meP().v, held = v && v.held != null;
   if (S.phase === 'over') return paint('hud', '');
+  if (chart && m.task && !v?.free) return paint('hud', duty());
   if (chart) return paint('hud', `<div class="hint">${m.port ? `Pick a harbour to sail to.${touch.matches ? ' Or steer with the stick.' : '<span class="wide"> Or steer with WASD or the arrow keys.</span>'}` : v.free ? (v.dock ? `Heading into ${PORTS[v.dock].name}. Keep going.` : `${v.stop ? 'Stopped at sea.' : 'You have the helm.'} Steer into a red square to dock.`) : touch.matches ? `${held ? 'Waiting at sea.' : `Sailing to ${PORTS[v.to].name}.`} Tap an island or use the stick to change course.` : `${held ? 'Waiting at sea.' : `Sailing to ${PORTS[v.to].name}.`} Pick a harbour to change course, or a nearby ship to attack it.<span class="wide"> Or steer with WASD or the arrow keys.</span>`}</div>`);
   const first = !m.log.some((l) => /^(Sold|Beaten)/.test(l.text));
-  paint('hud', `<div class="hang">${PORTS[m.port].name}</div>${first && !guide ? '<div class="hint tip">Buy something cheap at the market. Then set sail and sell it where it costs more.</div>' : ''}`);
+  paint('hud', `<div class="hang">${PORTS[m.port].name}</div>${m.task ? duty() : first && !guide ? '<div class="hint tip">Buy something cheap at the market. Then set sail and sell it where it costs more.</div>' : ''}`);
 }
 function renderChart() {
   const m = S.my, v = meP().v;
@@ -321,7 +324,7 @@ const PANELS = {
     const c = S.my.task, left = Math.ceil((S.my.askAt - Date.now() - skew) / 1000);
     if (!c) return `<p>${left > 0 ? `You gave up a task. Come back in ${left} seconds.` : 'I may have work for you. Ask me for a task, take the goods where I say, and you will be paid well there.'}</p><div class="group">${btn({ a: 'task' }, 'Ask for a task', { cls: 'main', off: left > 0 })}</div>`;
     const here = c.to === S.my.port, got = (S.my.cargo[c.g] || 0) - (here && S.my.local[c.g] || 0);
-    return `${taskCard(here ? btn({ a: 'deliver', id: c.id }, 'Deliver', { cls: 'main', off: got < c.n }) : '')}<p>${here ? 'Goods bought in this harbour do not count.' : `Bring the goods to the governor in ${PORTS[c.to].name}.`}</p>`;
+    return `${taskCard(here ? btn({ a: 'deliver', id: c.id }, 'Deliver', { cls: 'main', off: got < c.n }) : '')}<p>${here ? (got < c.n ? 'Goods bought in this harbour do not count.' : 'All here. Well done, captain.') : `Bring the goods to the governor in ${PORTS[c.to].name}.`}</p>`;
   },
   yard() {
     const m = S.my, fix = repairCost(m), old = Math.max(0, tradeIn(m) - fix);
@@ -347,7 +350,7 @@ function notes() {
 function harbourCard() {
   const id = ui.sel, m = S.my, p = PORTS[id], s = m.seen[id], secs = lengthOf(route(m.port ? dockOf(m.port) : myPos(), dockOf(id))) / (45 * SHIPS[m.ship].speed), job = m.task?.to === id && m.task;
   const cargo = G.filter((g) => m.cargo[g]);
-  return sheet(p.name, `<p>${id === m.port ? 'You are here.' : `About ${Math.max(1, Math.round(secs / 2) * 2)} seconds away.`} ${p.has.map((h) => PLACES[h]).join(', ')}.</p>${S.ban === id && m.cargo.rum ? '<p class="up">Your black rum will be seized here.</p>' : ''}
+  return sheet(p.name, `<p>${id === m.port ? 'You are here.' : `About ${Math.max(2, Math.round(secs / 2) * 2)} seconds away.`} ${p.has.map((h) => PLACES[h]).join(', ')}.</p>${S.ban === id && m.cargo.rum ? '<p class="up">Your black rum will be seized here.</p>' : ''}
     ${id === m.port ? '' : btn({ a: 'sail', to: id }, m.port ? 'Sail here' : 'Change course', { cls: 'main' })}
     ${job ? `<p><strong>Your task:</strong> bring ${job.n} ${GOODS[job.g].name.toLowerCase()}, pays ${n0(job.pay)}</p>` : ''}
     ${s ? `<table><tr><th>Seen in ${MONTHS[s.m]}</th><th class="num">Price</th></tr>${(cargo.length ? cargo : G).map((g) => `<tr><td>${GOODS[g].name}</td><td class="num">${n0(s.prices[g])}</td></tr>`).join('')}</table>` : '<p class="quiet">You have not seen the prices here yet.</p>'}`);
@@ -482,6 +485,6 @@ $('chat').addEventListener('submit', (e) => { e.preventDefault(); const t = $('c
   helm(); movePointer();
   requestAnimationFrame(loop);
 })();
-setInterval(() => { if (S?.phase === 'play') renderTop(); }, 500);
+setInterval(() => { if (S?.phase === 'play') { renderTop(); if (S.my?.task && !inFight()) renderHud(ui.chart || !S.my.port); } }, 500);
 await Promise.all([loadArt(look), document.fonts.load('20px "Rival Tides Pixel"')]);
 home(); connect();

@@ -127,10 +127,10 @@ export class Room {
   makeTask(p) {
     const wealth = this.worth(p), top = clamp(Math.floor(Math.log10(Math.max(1000, wealth) / 1000) * 2.6), 2, p.orders ? G.length : G.length - 1); // no rum in a first task, customs may seize it
     const g = this.pick(G.slice(0, top)), base = GOODS[g].base;
-    const most = Math.min(45, SHIPS[p.ship].cargo * 0.6, (p.cash * 0.6) / base), n = Math.max(1, Math.floor(most / 5) * 5 ? Math.floor(this.r(2, Math.max(2, most / 5) + 0.99)) * 5 : Math.floor(most)), fit = Math.max(1, Math.min(n, Math.floor(most)));
+    const most = Math.min(45, SHIPS[p.ship].cargo * 0.6, (p.cash * 0.6) / base), fives = Math.floor(most / 5), n = fives ? Math.floor(this.r(Math.min(2, fives), fives + 0.99)) * 5 : Math.max(1, Math.floor(most));
     const others = P.filter((q) => q !== p.port && !(g === 'rum' && q === this.ban)), dear = others.filter((q) => this.bias[q][g] >= 1), to = this.pick(dear.length ? dear : others);
     const secs = lengthOf(route(dockOf(p.port), dockOf(to))) / (SPEED * SHIPS[p.ship].speed), double = this.month === LAST;
-    return { id: this.id(), g, n: fit, to, from: p.port, ends: this.now + (75 + secs * 3) * 1000, pay: Math.round((base * fit * this.r(1.35, 1.65) + 400) / 50) * 50 * (double ? 2 : 1), double };
+    return { id: this.id(), g, n, to, from: p.port, ends: this.now + (75 + secs * 3) * 1000, pay: Math.round((base * n * this.r(1.35, 1.65) + 400) / 50) * 50 * (double ? 2 : 1), double };
   }
 
   tick(now) {
@@ -141,7 +141,8 @@ export class Room {
       this.month = month;
       for (const p of this.players.values()) { p.debt = Math.ceil(p.debt * 1.06); p.bank = Math.floor(p.bank * 1.015); }
       this.ban = this.pick(P);
-      this.say(`${MONTHS[month]}. ${PORTS[this.ban].name} now seizes black rum.`);
+      // The map shows it to everyone. Only captains carrying rum need telling, so the chat stays free for people.
+      for (const p of this.players.values()) if (p.cargo.rum) this.log(p, `Careful: ${PORTS[this.ban].name} seizes black rum this month.`);
       if (month === 10) this.say('Next month is the last. Every governor’s task will pay double.');
       if (month === LAST) this.lastMonth();
     }
