@@ -73,7 +73,7 @@ test('a task must be asked for before it can be fulfilled', () => {
 });
 test('a task can be given up or run out, and giving up means a short wait', () => {
   const [r, a] = game(); r.act(a, { a: 'task' }); assert.equal(r.act(a, { a: 'giveup' }), undefined); assert.match(r.act(a, { a: 'task' }), /Wait/);
-  r.tick(r.now + 31000); assert.equal(r.act(a, { a: 'task' }), undefined); r.tick(a.task.ends + 1); assert.equal(a.task, null);
+  r.tick(r.now + 31000); assert.equal(r.act(a, { a: 'task' }), undefined); const kept = a.task; assert.ok(!('ends' in kept)); for (let i = 1; i < 200 && r.phase === 'play'; i++) r.tick(Math.min(r.end - 1, r.now + 5000)); assert.equal(a.task, kept, 'a task never runs out');
 });
 test('captain against captain: loser pays, bank is safe, bounty is paid', () => {
   const [r, a, b, c] = game(['Ann', 'Bo', 'Cy']);
@@ -215,7 +215,7 @@ test('orders: fair pay, never to a cheap harbour, and never with goods bought th
     const [r, a] = game(['Ann'], seed); a.cash = cash; r.act(a, { a: 'task' }); const c = a.task, base = GOODS[c.g].base;
     assert.ok(r.bias[c.to][c.g] >= 1 && c.to !== a.port && Number.isInteger(c.n) && c.n > 0 && c.n <= SHIPS[a.ship].cargo); assert.ok(c.pay <= base * c.n * 1.65 + 430); if (cash >= 700) assert.ok(base * c.n <= cash * 0.61);
   }
-  const [r, a] = game(); const c = { id: 999, g: 'salt', n: 10, to: a.port, ends: 1e9, pay: 900 }; a.task = c; a.cargo = {}; a.store[a.port] = {};
+  const [r, a] = game(); const c = { id: 999, g: 'salt', n: 10, to: a.port, pay: 900 }; a.task = c; a.cargo = {}; a.store[a.port] = {};
   assert.equal(r.act(a, { a: 'buy', g: 'salt', n: 10 }), undefined);
   assert.match(r.act(a, { a: 'deliver', id: 999 }), /another harbour/);
   if (PORTS[a.port].has.includes('store') || a.store[a.port]) { r.act(a, { a: 'stow', g: 'salt', n: 10 }); r.act(a, { a: 'fetch', g: 'salt', n: 10 }); }
@@ -257,7 +257,7 @@ test('awards, and the host changes the lobby', () => {
 test('the last month: orders pay double and the richest captain gets a bounty', () => {
   const [r, a, b] = game(); a.cash = 90000; const at = (m) => r.t0 + (r.len * (m + 0.01)) / 12;
   r.tick(at(10)); assert.equal(a.bounty, 0); r.act(a, { a: 'task' }); assert.ok(!a.task.double);
-  const pay = a.task.pay, worth = r.worth(a); a.task.ends = 1e12; r.tick(at(11));
+  const pay = a.task.pay, worth = r.worth(a); r.tick(at(11));
   assert.ok(a.task.double); assert.equal(a.task.pay, pay * 2); r.act(b, { a: 'task' }); assert.ok(b.task.double && b.task.pay <= (GOODS[b.task.g].base * b.task.n * 1.65 + 430) * 2);
   assert.ok(Math.abs(a.bounty - worth * 0.1) < 200); assert.equal(b.bounty, 0);
   const n = a.bounty; r.tick(at(11.2)); assert.equal(a.bounty, n, 'only once');

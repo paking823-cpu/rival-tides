@@ -70,7 +70,6 @@ function changed(old) {
   if (!S.my.port && old.my.port) { ui.open = null; ui.sel = null; play('sails'); }
   if (S.my.port && S.my.cash !== old.my.cash) play(S.my.cash < old.my.cash ? 'pay' : Date.now() - paid < 1500 ? 'order' : 'coin');
   if (S.chat.at(-1)?.from && S.chat.at(-1).from !== S.me && JSON.stringify(S.chat.at(-1)) !== JSON.stringify(old.chat.at(-1))) play('chat');
-  if (old.my.task && !S.my.task && S.my.orders === old.my.orders && old.my.task.ends <= Date.now() + skew + 500) toast('You ran out of time for the governor’s task.');
   if (guide) track(old.my, S.my);
 }
 // The look is kept in this browser. Changing it loads the page again, and a running game carries on.
@@ -244,7 +243,7 @@ function renderStage() {
   if (!pressing) windowChanged($('panel').innerHTML ? [S.phase === 'over', ui.who, ui.clash, ui.open, ui.sel].join() : '', old);
 }
 // The task stays in sight in the harbour and on the map.
-const duty = () => { const c = S.my.task, got = Math.min(c.n, S.my.cargo[c.g] || 0), s = Math.max(0, Math.round((c.ends - Date.now() - skew) / 1000)); return `<div class="hint duty"><b>Task:</b> ${c.n} ${GOODS[c.g].name.toLowerCase()} to ${PORTS[c.to].name}. ${got < c.n ? `You have ${got}.` : 'All on board.'} <b class="${s < 20 ? 'up' : ''}">${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}</b></div>`; };
+const duty = () => { const c = S.my.task, got = Math.min(c.n, S.my.cargo[c.g] || 0); return `<div class="hint duty"><b>Task:</b> ${c.n} ${GOODS[c.g].name.toLowerCase()} to ${PORTS[c.to].name}. ${got < c.n ? `You have ${got}.` : 'All on board.'}</div>`; };
 function renderHud(chart) {
   const m = S.my, v = meP().v, held = v && v.held != null;
   if (S.phase === 'over') return paint('hud', '');
@@ -298,7 +297,7 @@ const sheet = (title, body) => `<div class="sheet" role="dialog" aria-label="${t
 // Shops open with the keeper's portrait and a greeting, above the business itself.
 const HELLO = { market: 'Everything has a price, captain. Mine changes.', tavern: 'Sit down. Sailors talk more when someone else is paying.', governor: 'I need goods moved, and I pay well for it.', yard: 'She floats now. Let us keep it that way.', bank: 'Pirates have never robbed this bank. They bank here too.', lender: 'I never forget a face, or a sum.', store: 'Dry, locked, and the rats are friendly.' };
 const keeper = (k) => `<div class="stack"><div class="sheet talk">${portrait(k)}<div><h2>${PLACES[k]}</h2><p>${HELLO[k]}</p></div>${uib('close', 'Leave')}</div><div class="sheet" role="dialog" aria-label="${PLACES[k]}">${PANELS[k]()}</div></div>`;
-const taskCard = (deliver = '') => { const c = S.my.task, got = Math.max(0, (S.my.cargo[c.g] || 0) - (c.to === S.my.port && S.my.local[c.g] || 0)); return `<div class="offer"><div><strong>Take ${c.n} ${GOODS[c.g].name.toLowerCase()} to ${PORTS[c.to].name}</strong><div>${c.double ? 'Double pay: ' : 'Pays '}${n0(c.pay)}. ${ends(c.ends)} You have ${got} of ${c.n}.</div></div><div class="group">${deliver}${btn({ a: 'giveup' }, 'Give up')}</div></div>`; };
+const taskCard = (deliver = '') => { const c = S.my.task, got = Math.max(0, (S.my.cargo[c.g] || 0) - (c.to === S.my.port && S.my.local[c.g] || 0)); return `<div class="offer"><div><strong>Take ${c.n} ${GOODS[c.g].name.toLowerCase()} to ${PORTS[c.to].name}</strong><div>${c.double ? 'Double pay: ' : 'Pays '}${n0(c.pay)}. You have ${got} of ${c.n}.</div></div><div class="group">${deliver}${btn({ a: 'giveup' }, 'Give up')}</div></div>`; };
 const OWN = {
   notes: () => ['Prices', notes()],
   orders: () => ['Task', S.my.task ? `${taskCard()}<p>Get the goods from any harbour except ${PORTS[S.my.task.to].name}. Then deliver them at the governor’s house there.</p>` : '<p>You have no task. Go to an island, visit the Governor and ask for one.</p>'],
@@ -341,7 +340,6 @@ const PANELS = {
     return `<p>${used} of ${STORE_CAP} crates stored.</p><table><tr><th>Goods</th><th class="num">On ship</th><th class="num">Stored</th><th></th><th></th></tr>${G.map((g) => { const a = m.cargo[g] || 0, b = st[g] || 0, i = Math.min(a, STORE_CAP - used), o = Math.min(b, room); return `<tr><td><div class="good">${icon(g)}${GOODS[g].name}</div></td><td class="num">${a || ''}</td><td class="num">${b || ''}</td><td>${btn({ a: 'stow', g, n: i }, i ? `Store ${i}` : 'Store', { off: !i })}</td><td>${btn({ a: 'fetch', g, n: o }, o ? `Load ${o}` : 'Load', { off: !o })}</td></tr>`; }).join('')}</table>`;
   },
 };
-const ends = (t) => { const s = Math.max(0, Math.round((t - Date.now() - skew) / 5000) * 5); return s > 60 ? `About ${Math.round(s / 60)} min left.` : `${s} seconds left.`; };
 const tips = () => (S.my.tips.length ? S.my.tips.filter((t) => t.m >= S.month).map((t) => `<p>${esc(t.text)}</p>`).join('') : '<p class="quiet">Nothing yet.</p>');
 function notes() {
   const seen = Object.entries(S.my.seen);
@@ -485,6 +483,6 @@ $('chat').addEventListener('submit', (e) => { e.preventDefault(); const t = $('c
   helm(); movePointer();
   requestAnimationFrame(loop);
 })();
-setInterval(() => { if (S?.phase === 'play') { renderTop(); if (S.my?.task && !inFight()) renderHud(ui.chart || !S.my.port); } }, 500);
+setInterval(() => { if (S?.phase === 'play') renderTop(); }, 500);
 await Promise.all([loadArt(look), document.fonts.load('20px "Rival Tides Pixel"')]);
 home(); connect();

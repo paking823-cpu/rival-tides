@@ -59,7 +59,7 @@ The game guides you through your first trip, your first governor's task and your
 |---|---|
 | Market | Prices are shared. Heavy buying raises them for everyone, heavy selling lowers them. |
 | Tavern | Buy a round to hear a true tip about prices. |
-| Governor | Ask for a task, then take the goods to the island the governor names. You have one task at a time, and it is yours alone. |
+| Governor | Ask for a task, then take the goods to the island the governor names. You have one task at a time, it is yours alone, and it has no time limit. |
 | Shipyard | Repairs, cannons, fire pots, chain shot and ships. |
 | Bank | Gold here cannot be plundered. |
 | Moneylender | Loans. Debt grows 6% each month. |

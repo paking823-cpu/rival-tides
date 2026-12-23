@@ -129,8 +129,8 @@ export class Room {
     const g = this.pick(G.slice(0, top)), base = GOODS[g].base;
     const most = Math.min(45, SHIPS[p.ship].cargo * 0.6, (p.cash * 0.6) / base), fives = Math.floor(most / 5), n = fives ? Math.floor(this.r(Math.min(2, fives), fives + 0.99)) * 5 : Math.max(1, Math.floor(most));
     const others = P.filter((q) => q !== p.port && !(g === 'rum' && q === this.ban)), dear = others.filter((q) => this.bias[q][g] >= 1), to = this.pick(dear.length ? dear : others);
-    const secs = lengthOf(route(dockOf(p.port), dockOf(to))) / (SPEED * SHIPS[p.ship].speed), double = this.month === LAST;
-    return { id: this.id(), g, n, to, from: p.port, ends: this.now + (75 + secs * 3) * 1000, pay: Math.round((base * n * this.r(1.35, 1.65) + 400) / 50) * 50 * (double ? 2 : 1), double };
+    const double = this.month === LAST;
+    return { id: this.id(), g, n, to, from: p.port, pay: Math.round((base * n * this.r(1.35, 1.65) + 400) / 50) * 50 * (double ? 2 : 1), double };
   }
 
   tick(now) {
@@ -164,7 +164,6 @@ export class Room {
       this.say(e.mult > 1 ? `News: ${port} is desperate for ${good.toLowerCase()}. It pays far more than usual for a short while.`
         : `News: a glut of ${good.toLowerCase()} in ${port}. It is very cheap for a short while.`);
     }
-    for (const p of this.players.values()) if (p.task && p.task.ends <= now) { p.task = null; this.log(p, 'You ran out of time for the governor’s task.'); }
     for (const p of this.players.values()) if (p.voyage && !p.battle) this.sailOn(p);
     for (const b of this.battles.values()) this.fight(b);
     for (const p of this.players.values()) if (p.bot && p.port && now >= p.think) this.botTurn(p);
@@ -172,7 +171,7 @@ export class Room {
   }
   // The last month gives captains who are behind a chance: double pay for tasks, and a bounty on the richest.
   lastMonth() {
-    for (const { task: c } of this.players.values()) if (c) { c.pay *= 2; c.double = true; c.ends = Math.max(c.ends, this.now + 60000); }
+    for (const { task: c } of this.players.values()) if (c) { c.pay *= 2; c.double = true; }
     this.say('The last month. Every governor’s task pays double.');
     if (this.players.size < 2) return;
     const top = [...this.players.values()].reduce((a, q) => (this.worth(q) > this.worth(a) ? q : a)), n = Math.max(500, Math.round(this.worth(top) / 1000) * 100);
