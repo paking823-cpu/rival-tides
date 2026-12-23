@@ -4,6 +4,21 @@ A sea trading game for 1 to 8 players, in the browser. Buy goods where they are 
 
 It follows the style of classic sea trading games such as Tradewinds 2. The name, ports, characters, art, sounds and code are its own.
 
+![Port Cinder at sunset, under its volcano](screenshots/volcano.png)
+
+| | |
+|---|---|
+| ![High Lantern at night](screenshots/night.png) | ![Thornwick in autumn](screenshots/autumn.png) |
+| Every island has its own light and weather. | Up to eight captains share one live world. |
+| ![A battle with three pirate ships](screenshots/battle.png) | ![The sea chart](screenshots/map.png) |
+| Fight pirates, or each other. | Pick a harbour and set sail. |
+| ![The captain creator](screenshots/captain.png) | ![The market](screenshots/market.png) |
+| Make your own captain. | Buy cheap, sell where it costs more. |
+
+It plays on phones too:
+
+<img src="screenshots/phone.png" width="260" alt="The game on a phone">
+
 ## Start it
 
 You need [Node.js](https://nodejs.org) 22 or newer. There is nothing to install.
